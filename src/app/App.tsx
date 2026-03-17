@@ -1,8 +1,9 @@
 import { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Github, Mail, Code2, Brain, Gamepad2, BookOpen, Sun, Moon, Target, MessageSquare, Send } from 'lucide-react';
+import { Github, Mail, Code2, Brain, Gamepad2, BookOpen, Sun, Moon, Target } from 'lucide-react';
 import { toast, Toaster } from 'sonner';
 import { ThemeProvider, useTheme } from './components/ThemeProvider';
+import { supabase } from './lib/supabaseClient';
 
 interface Particle {
   id: number;
@@ -12,11 +13,11 @@ interface Particle {
 }
 
 interface GuestbookEntry {
-  id: number;
+  id: string;
   name: string;
   message: string;
-  timestamp: string;
-  emoji: string;
+  created_at: string;
+  emoji: string | null;
 }
 
 function ThemeToggle() {
@@ -50,46 +51,91 @@ function PortfolioContent() {
   const profileEmojis = ['🧠', '💻', '🎮', '🎬', '📚', '💜', '⭐', '🌟', '🚀', '🎯', '✨'];
   const [currentProfileEmoji, setCurrentProfileEmoji] = useState(profileEmojis[0]);
 
-  // Guestbook state
-  const [guestbookEntries, setGuestbookEntries] = useState<GuestbookEntry[]>([
-    {
-      id: 1,
-      name: 'Elon Musk',
-      message: '비밀 덧글입니다.',
-      timestamp: '2026-03-15',
-      emoji: '🚀',
-    },
-    {
-      id: 2,
-      name: 'Donald Trump',
-      message: '퍼가요~',
-      timestamp: '2026-03-16',
-      emoji: '👍',
-    },
-  ]);
+  // Guestbook (Supabase)
+  const [guestbookEntries, setGuestbookEntries] = useState<GuestbookEntry[]>([]);
   const [newEntry, setNewEntry] = useState({ name: '', message: '' });
+  const [guestbookLoading, setGuestbookLoading] = useState<boolean>(false);
+  const [guestbookSubmitting, setGuestbookSubmitting] = useState<boolean>(false);
 
-  const handleAddEntry = (e: React.FormEvent) => {
+  const fetchGuestbookEntries = async () => {
+    if (!supabase) return;
+    setGuestbookLoading(true);
+    const { data, error } = await supabase
+      .from('guestbook_entries')
+      .select('id, name, message, created_at, emoji')
+      .order('created_at', { ascending: false });
+
+    if (error) {
+      // eslint-disable-next-line no-console
+      console.error(error);
+      toast.error('방명록을 불러오지 못했습니다.');
+    } else if (data) {
+      setGuestbookEntries(
+        data.map((row) => ({
+          id: row.id,
+          name: row.name,
+          message: row.message,
+          created_at: row.created_at,
+          emoji: row.emoji ?? null,
+        }))
+      );
+    }
+    setGuestbookLoading(false);
+  };
+
+  useEffect(() => {
+    if (supabase) {
+      void fetchGuestbookEntries();
+    }
+  }, []);
+
+  const handleAddEntry = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newEntry.name.trim() || !newEntry.message.trim()) {
       toast.error('이름과 메시지를 모두 입력해주세요!');
       return;
     }
 
+    if (!supabase) {
+      toast.error('Supabase 설정이 되어 있지 않아 방명록을 저장할 수 없습니다.');
+      return;
+    }
+
+    setGuestbookSubmitting(true);
+
     const emojis = ['😊', '🎉', '💯', '✨', '🌟', '💜', '🔥', '👏', '🎯', '💪'];
     const randomEmoji = emojis[Math.floor(Math.random() * emojis.length)];
 
-    const entry: GuestbookEntry = {
-      id: Date.now(),
-      name: newEntry.name,
-      message: newEntry.message,
-      timestamp: new Date().toISOString().split('T')[0],
-      emoji: randomEmoji,
-    };
+    const { data, error } = await supabase
+      .from('guestbook_entries')
+      .insert([
+        {
+          name: newEntry.name.trim(),
+          message: newEntry.message.trim(),
+          emoji: randomEmoji,
+        },
+      ])
+      .select('id, name, message, created_at, emoji')
+      .single();
 
-    setGuestbookEntries([entry, ...guestbookEntries]);
-    setNewEntry({ name: '', message: '' });
-    toast.success('방명록에 메시지가 추가되었습니다! ✨');
+    if (error) {
+      // eslint-disable-next-line no-console
+      console.error(error);
+      toast.error('방명록 저장에 실패했습니다.');
+    } else if (data) {
+      const savedEntry: GuestbookEntry = {
+        id: data.id,
+        name: data.name,
+        message: data.message,
+        created_at: data.created_at,
+        emoji: data.emoji ?? null,
+      };
+      setGuestbookEntries((prev) => [savedEntry, ...prev]);
+      setNewEntry({ name: '', message: '' });
+      toast.success('방명록에 메시지가 추가되었습니다! ✨');
+    }
+
+    setGuestbookSubmitting(false);
   };
 
   const achievements = [
@@ -554,33 +600,49 @@ function PortfolioContent() {
               transition={{ delay: 0.1 }}
               whileHover={{ x: 5 }}
             >
-              <form onSubmit={handleAddEntry}>
-                <div className="flex flex-col space-y-2">
-                  <label className="text-sm font-semibold text-slate-900 dark:text-white">이름</label>
-                  <input
-                    type="text"
-                    value={newEntry.name}
-                    onChange={(e) => setNewEntry({ ...newEntry, name: e.target.value })}
-                    className="px-4 py-2 bg-slate-50 dark:bg-white/10 border border-slate-200 dark:border-white/10 rounded-full focus:outline-none focus:border-slate-300 dark:focus:border-white/30"
-                  />
-                </div>
-                <div className="flex flex-col space-y-2 mt-2">
-                  <label className="text-sm font-semibold text-slate-900 dark:text-white">메시지</label>
-                  <textarea
-                    value={newEntry.message}
-                    onChange={(e) => setNewEntry({ ...newEntry, message: e.target.value })}
-                    className="px-4 py-2 bg-slate-50 dark:bg-white/10 border border-slate-200 dark:border-white/10 rounded-full focus:outline-none focus:border-slate-300 dark:focus:border-white/30"
-                    rows={3}
-                  />
-                </div>
-                <button
-                  type="submit"
-                  className="mt-4 px-4 py-2 bg-gradient-to-r from-blue-600 to-indigo-600 dark:from-blue-400 dark:to-indigo-400 text-white rounded-full hover:bg-gradient-to-r hover:from-blue-500 hover:to-indigo-500 transition-colors"
-                >
-                  메시지 남기기
-                </button>
-              </form>
+              {supabase ? (
+                <form onSubmit={handleAddEntry}>
+                  <div className="flex flex-col space-y-2">
+                    <label className="text-sm font-semibold text-slate-900 dark:text-white">이름</label>
+                    <input
+                      type="text"
+                      value={newEntry.name}
+                      onChange={(e) => setNewEntry({ ...newEntry, name: e.target.value })}
+                      className="px-4 py-2 bg-slate-50 dark:bg-white/10 border border-slate-200 dark:border-white/10 rounded-full focus:outline-none focus:border-slate-300 dark:focus:border-white/30"
+                    />
+                  </div>
+                  <div className="flex flex-col space-y-2 mt-2">
+                    <label className="text-sm font-semibold text-slate-900 dark:text-white">메시지</label>
+                    <textarea
+                      value={newEntry.message}
+                      onChange={(e) => setNewEntry({ ...newEntry, message: e.target.value })}
+                      className="px-4 py-2 bg-slate-50 dark:bg-white/10 border border-slate-200 dark:border-white/10 rounded-full focus:outline-none focus:border-slate-300 dark:focus:border-white/30"
+                      rows={3}
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={guestbookSubmitting}
+                    className="mt-4 px-4 py-2 bg-gradient-to-r from-blue-600 to-indigo-600 dark:from-blue-400 dark:to-indigo-400 text-white rounded-full hover:bg-gradient-to-r hover:from-blue-500 hover:to-indigo-500 transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
+                  >
+                    {guestbookSubmitting ? '저장 중...' : '메시지 남기기'}
+                  </button>
+                </form>
+              ) : (
+                <p className="text-sm text-slate-600 dark:text-gray-400">
+                  Supabase 환경변수(<code>VITE_SUPABASE_URL</code>, <code>VITE_SUPABASE_ANON_KEY</code>)가 설정되지 않아
+                  방명록 기능이 비활성화되어 있습니다.
+                </p>
+              )}
             </motion.div>
+
+            {guestbookLoading && (
+              <p className="text-center text-slate-600 dark:text-gray-400 text-sm">방명록을 불러오는 중입니다...</p>
+            )}
+
+            {!guestbookLoading && guestbookEntries.length === 0 && (
+              <p className="text-center text-slate-600 dark:text-gray-400 text-sm">아직 방명록이 없습니다. 첫 메시지를 남겨주세요!</p>
+            )}
 
             {guestbookEntries.map((entry) => (
               <motion.div
@@ -593,10 +655,12 @@ function PortfolioContent() {
                 whileHover={{ x: 5 }}
               >
                 <div className="flex items-center gap-4">
-                  <span className="text-2xl">{entry.emoji}</span>
+                  <span className="text-2xl">{entry.emoji ?? '💬'}</span>
                   <div className="flex-1">
                     <h3 className="text-xl font-bold mb-2 text-slate-900 dark:text-white">{entry.name}</h3>
-                    <p className="text-slate-600 dark:text-gray-400 text-sm">{entry.timestamp}</p>
+                    <p className="text-slate-600 dark:text-gray-400 text-sm">
+                      {new Date(entry.created_at).toLocaleDateString()}
+                    </p>
                     <p className="text-slate-600 dark:text-gray-400 mt-2">{entry.message}</p>
                   </div>
                 </div>
